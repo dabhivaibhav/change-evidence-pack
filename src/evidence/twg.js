@@ -44,7 +44,18 @@ const BASIC_QUERY = `query evidencePack_devArtifactsBasic($id: ID!) {
 }`;
 
 const TRANSIENT = /temporarily unavailable|retry after|rate limit|too many requests/i;
-export const RETRY_DELAYS_MS = [500, 1500, 3000, 5000];
+// Waits between retries of the detailed query (about 5 s in all). The basic query gets one short retry.
+// Both together must stay well under Forge's 25 s limit for one resolver call; longer outages are
+// covered by the panel re-checking in the background and by publish refusing to use degraded data.
+export const RETRY_DELAYS_MS = [500, 1500, 3000];
+export const BASIC_RETRY_DELAYS_MS = [1000];
+
+/**
+ * True when Teamwork Graph failed for a temporary reason, so the PR data has no reviewers (basic query)
+ * or comes only from Jira web links. Missing consent or simply no linked PRs is not degraded.
+ */
+export const isDegradedDev = (dev) =>
+  dev?.detail === 'basic' || (dev?.detail === 'none' && /^Teamwork Graph unavailable/.test(dev?.note || ''));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const empty = (note) => ({ source: 'none', detail: 'none', note, prs: [], builds: [], deployments: [] });
@@ -132,8 +143,9 @@ export async function fetchDevArtifacts({ cloudId, issueId, optionalConsent = fa
         const connection = body?.data?.jiraWorkItemDevelopmentArtifacts;
         if (connection) return normaliseArtifacts(connection, detail);
         lastError = (body?.errors || []).map((e) => e.message).join('; ') || 'Empty Teamwork Graph response';
-        if (!TRANSIENT.test(lastError) || attempt >= RETRY_DELAYS_MS.length) break;
-        await sleep(RETRY_DELAYS_MS[attempt]);
+        const delays = detail === 'detailed' ? RETRY_DELAYS_MS : BASIC_RETRY_DELAYS_MS;
+        if (!TRANSIENT.test(lastError) || attempt >= delays.length) break;
+        await sleep(delays[attempt]);
       }
       console.warn(`Teamwork Graph ${detail} query failed: ${lastError}`);
     } catch (error) {

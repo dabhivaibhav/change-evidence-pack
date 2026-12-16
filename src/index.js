@@ -2,7 +2,7 @@ import Resolver from '@forge/resolver';
 import { buildEvidencePack, summariseForAgent, auditRelease } from './evidence/collect.js';
 import { listSpaces, publishEvidencePage } from './evidence/confluence.js';
 import { addRemoteLink, fetchIssueEvidence } from './evidence/jira.js';
-import { fetchDevArtifacts } from './evidence/twg.js';
+import { fetchDevArtifacts, isDegradedDev } from './evidence/twg.js';
 import { rethrowIfNeedsAuthentication } from './evidence/errors.js';
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
@@ -75,6 +75,9 @@ resolver.define(
     const spaceKey = req.payload?.spaceKey;
     if (!spaceKey) throw new Error('Choose a Confluence space first.');
     const pack = await buildEvidencePack({ issueKey, cloudId, as: 'app' });
+    // Never publish weaker evidence than the panel shows without saying so: if Teamwork Graph had a
+    // temporary outage, report it and let the panel retry, or publish only when the user chooses to.
+    if (isDegradedDev(pack.dev) && !req.payload?.allowDegraded) return { degraded: true };
     return { page: await publish(pack, { spaceKey, siteUrl }) };
   })
 );
@@ -121,6 +124,12 @@ export async function publishEvidenceAction(payload, context) {
     const spaceKey = String(payload?.spaceKey || '').trim();
     if (!spaceKey) return { error: 'I need the key of the Confluence space to publish in.' };
     const pack = await buildEvidencePack({ issueKey: actionIssueKey(payload), cloudId: actionCloudId(payload, context) });
+    if (isDegradedDev(pack.dev)) {
+      return {
+        error: 'Teamwork Graph is temporarily unavailable, so pull request reviewers cannot be verified. ' +
+          'Nothing was published. Ask again in a minute.',
+      };
+    }
     const page = await publish(pack, { spaceKey, siteUrl: actionSiteUrl(payload) });
     return { verdict: pack.verdict, pageTitle: page.title, pageUrl: page.url };
   } catch (error) {

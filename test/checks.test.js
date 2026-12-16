@@ -233,3 +233,20 @@ test('a transient Teamwork Graph error is retried instead of losing reviewer dat
     api.asUser = original;
   }
 });
+
+test('a Teamwork Graph outage counts as degraded, missing consent or no PRs does not', async () => {
+  const { isDegradedDev } = await import('../src/evidence/twg.js');
+  assert.equal(isDegradedDev({ detail: 'basic', note: null }), true);
+  assert.equal(isDegradedDev({ detail: 'none', note: 'Teamwork Graph unavailable: Permission checks are temporarily unavailable.' }), true);
+  assert.equal(isDegradedDev({ detail: 'detailed', note: null }), false);
+  assert.equal(isDegradedDev({ detail: 'none', note: 'Connect development data to read pull requests.' }), false);
+  assert.equal(isDegradedDev({ detail: 'none', note: 'Missing site or issue id, so the Teamwork Graph was not queried.' }), false);
+});
+
+test('a page published during a Teamwork Graph outage says reviewers were not verified', () => {
+  const e = baseEvidence();
+  const ok = { ...evaluate(e), issue: e.issue, dev: { ...e.dev, detail: 'detailed', note: null }, generatedAt: '2026-12-16T10:00:00.000Z' };
+  assert.ok(!renderEvidencePage(ok, 'https://acme.atlassian.net').includes('could not be verified'));
+  const degraded = { ...ok, dev: { ...e.dev, source: 'jira-web-link', detail: 'none', note: 'Teamwork Graph unavailable: busy' } };
+  assert.ok(renderEvidencePage(degraded, 'https://acme.atlassian.net').includes('reviewers could not be verified'));
+});

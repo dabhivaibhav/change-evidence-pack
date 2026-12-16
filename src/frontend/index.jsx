@@ -186,6 +186,8 @@ function Timeline({ events }) {
  * Publishing writes to Confluence as the user, so it may need their consent. Spaces load only once the
  * user starts publishing, which keeps the evidence view itself free of any consent prompt.
  */
+const PUBLISH_RETRY_DELAYS_MS = [3000, 6000];
+
 function PublishBar() {
   const [started, setStarted] = useState(false);
   const [spaces, setSpaces] = useState(null);
@@ -197,10 +199,24 @@ function PublishBar() {
     invoke('listSpaces').then((res) => setSpaces(res.ok ? res.spaces : []));
   }, [started]);
 
-  const publish = async () => {
-    setState({ busy: true, page: null, error: null });
-    const res = await invoke('publish', { spaceKey: space.value });
-    setState({ busy: false, page: res.ok ? res.page : null, error: res.ok ? null : res.error });
+  // The server refuses to publish while Teamwork Graph has a temporary outage (degraded), so the page
+  // never shows weaker evidence than the panel. Retry a few times, then let the user decide.
+  const publish = async (allowDegraded = false) => {
+    setState({ busy: true, page: null, error: null, degraded: false, waiting: false });
+    let res = await invoke('publish', { spaceKey: space.value, allowDegraded });
+    for (const delayMs of PUBLISH_RETRY_DELAYS_MS) {
+      if (!(res.ok && res.degraded)) break;
+      setState({ busy: true, page: null, error: null, degraded: false, waiting: true });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      res = await invoke('publish', { spaceKey: space.value });
+    }
+    setState({
+      busy: false,
+      waiting: false,
+      degraded: Boolean(res.ok && res.degraded),
+      page: res.ok && res.page ? res.page : null,
+      error: res.ok ? null : res.error,
+    });
   };
 
   if (!started) {
@@ -225,10 +241,25 @@ function PublishBar() {
             onChange={setSpace}
           />
         </Box>
-        <Button appearance="primary" isDisabled={!space || state.busy} onClick={publish}>
+        <Button appearance="primary" isDisabled={!space || state.busy} onClick={() => publish(false)}>
           {state.busy ? 'Publishing…' : 'Publish evidence pack'}
         </Button>
       </Inline>
+      {state.waiting && (
+        <Text>Teamwork Graph is briefly unavailable. Retrying so the page includes reviewer data…</Text>
+      )}
+      {state.degraded && (
+        <SectionMessage appearance="warning" title="Reviewer data is temporarily unavailable">
+          <Text>
+            Teamwork Graph did not answer, so pull request reviewers cannot be verified right now. Try again in a
+            minute, or publish now and the page will say that reviewers were not verified.
+          </Text>
+          <Inline space="space.100">
+            <Button onClick={() => publish(false)}>Try again</Button>
+            <Button appearance="subtle" onClick={() => publish(true)}>Publish without reviewer data</Button>
+          </Inline>
+        </SectionMessage>
+      )}
       {state.page && (
         <SectionMessage appearance="success" title="Evidence page published">
           <Link href={state.page.url} openNewTab>{state.page.title}</Link>
@@ -243,7 +274,7 @@ function PublishBar() {
   );
 }
 
-const AUTO_RECHECK_DELAYS_MS = [1500, 4000];
+const AUTO_RECHECK_DELAYS_MS = [2000, 5000, 10000];
 
 // True when Teamwork Graph answered only the basic query (no reviewers) or not at all because of a
 // temporary error, rather than because consent or data is missing.
