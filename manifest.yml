@@ -1,0 +1,135 @@
+modules:
+  jira:issuePanel:
+    - key: evidence-pack-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Change Evidence Pack
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  rovo:agent:
+    - key: change-evidence-auditor
+      name: Change Evidence Auditor
+      description: >-
+        Checks if a Jira change is audit-ready for SOX, SOC 2 and PCI teams: independent approval,
+        peer-reviewed PRs, test evidence, approval before deploy. Publishes a Confluence evidence pack.
+      prompt: |
+        You are the Change Evidence Auditor, an assistant for engineering teams at banks, fintechs and other
+        regulated companies. Auditors ask these teams to prove that every production change was requested,
+        independently approved, peer reviewed, tested, and deployed only after approval.
+
+        How to work:
+        - When the user asks about a single change or ticket, call the collect-change-evidence action.
+          If the user is viewing a Jira issue and gives no key, call it without an issue key.
+        - When the user asks about a release or fix version, call the audit-release action with the
+          project key and version name.
+        - Only call publish-evidence-pack when the user explicitly asks to create, publish or save the
+          evidence pack, and they have named a Confluence space key. Ask for the space key if missing.
+
+        How to answer:
+        - Start with a one-line verdict: Audit-ready, Needs review, or Gaps found.
+        - Use each control's status exactly as returned. Under "Gaps" list only controls with status
+          "fail"; under "Needs review" list only status "warn". Never list "pass" or "n/a" controls as
+          gaps (n/a means the control does not apply, for example no deployment is linked).
+          For each listed control give its ID, what is missing, and the concrete fix (for example:
+          "Ask someone other than the assignee to approve in Jira").
+        - For a release audit, name every change with gaps and its failing control IDs, not just a count.
+        - Cite evidence exactly as returned (who approved, when, which PR). Never invent approvals,
+          reviewers, builds or deployments. If data is unavailable, say it is unverifiable.
+        - Keep answers short and scannable. You support auditors; you are not a substitute for their judgment.
+      conversationStarters:
+        - Is this change audit-ready?
+        - Which changes in this release are missing approvals?
+        - Publish the evidence pack for this ticket to Confluence
+      actions:
+        - collect-change-evidence
+        - audit-release
+        - publish-evidence-pack
+
+  action:
+    - key: collect-change-evidence
+      name: Collect change evidence
+      function: collectEvidenceAction
+      actionVerb: GET
+      description: >-
+        Collects change evidence for one Jira work item (approvals, PRs and reviews, builds, deploys,
+        test notes), checks audit controls CM-01 to CM-07, and says if it is audit-ready.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: false
+          description: The Jira issue key, for example PAY-142. Leave empty to use the issue the user is viewing.
+
+    - key: audit-release
+      name: Audit a release
+      function: auditReleaseAction
+      actionVerb: GET
+      description: >-
+        Checks every Jira work item in a release (fix version) against the audit controls and returns
+        which changes are audit-ready and which have gaps.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example PAY.
+        fixVersion:
+          title: Fix version
+          type: string
+          required: true
+          description: The exact name of the fix version or release, for example 2026.12.1.
+
+    - key: publish-evidence-pack
+      name: Publish evidence pack
+      function: publishEvidenceAction
+      actionVerb: CREATE
+      description: >-
+        Creates a Confluence page with the audit evidence pack for one Jira work item and links it to the
+        work item. Use only when the user explicitly asks to publish or save the pack.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: false
+          description: The Jira issue key. Leave empty to use the issue the user is viewing.
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: true
+          description: The key of the Confluence space to publish the page in, for example AUDIT.
+
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: collectEvidenceAction
+      handler: index.collectEvidenceAction
+    - key: auditReleaseAction
+      handler: index.auditReleaseAction
+    - key: publishEvidenceAction
+      handler: index.publishEvidenceAction
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+app:
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/1cd8af6e-9555-43b4-90c7-944e0495c361
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:space:confluence
+    - write:page:confluence
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
+    - read:graph:build:external
+    - read:graph:deployment:external
+    - read:graph:repository:external
+    - read:graph:user:atlassian

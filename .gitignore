@@ -1,0 +1,10 @@
+node_modules/
+.idea/
+
+/.forge/
+
+# Local only
+AGENTS.md
+.env
+.env.*
+*.log
